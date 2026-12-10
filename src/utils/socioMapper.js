@@ -51,6 +51,7 @@ export function mapBackendToFrontendSocio(b) {
       CATEGORIA_TO_INVERNADA[b.categoria] ||
       "Nenhuma",
     dancarino: typeof b.dancarino === 'boolean' ? b.dancarino : (b.dancarino ?? true),
+    paga_instrutor: !!b.paga_instrutor,
     dependentes: b.dependentes?.length || 0,
     mensalidade: b.mensalidade || "Em dia",
     data_entrada: b.data_entrada,

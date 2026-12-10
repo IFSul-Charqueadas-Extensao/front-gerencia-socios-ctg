@@ -1,20 +1,6 @@
 import jsPDF from 'jspdf'
 import logoCtgUrl from '../assets/logo-ctg.jpeg'
-
-// ------------------------------------------------------------------
-// Dados fixos do contrato (modelo "Contrato de Sociedade — Revisão 1/2026").
-// Quando o CTG revisar o contrato ou trocar a patronagem, altere aqui.
-// ------------------------------------------------------------------
-const CTG = {
-  nomeContrato: 'CENTRO DE TRADIÇÕES RAÍZES DA TRADIÇÃO',
-  razaoSocial: 'CTG Raízes da Tradição',
-  cnpj: '74.870.676/0001-72',
-  endereco: 'Rua Júlio Rosa, 361, Bairro: Centro de Charqueadas/RS - CEP 96745-000',
-  enderecoRodape: 'Rua Júlio Rosa, n 361, Centro de Charqueadas/RS - CEP 96745-000',
-  cidade: 'Charqueadas/RS',
-  patrao: 'Giuliano Barbieri',
-  revisao: 'Revisão 1/2026',
-}
+import { CTG } from '../data/constants'
 
 // Texto das cláusulas, copiado do modelo oficial.
 // Cada item vira um parágrafo; { titulo } vira um título em negrito.

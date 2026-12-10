@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { statusDeNaoPago, statusMesSemRegistro } from "../utils/statusHelper";
 
 const MESES = [
   "Janeiro",
@@ -76,47 +77,26 @@ function buscarAlvos(
   });
 }
 
-function statusPresumido(dataEntrada, mesNum, anoNum) {
-  const hoje = new Date();
-  const atualAno = hoje.getFullYear();
-  const atualMes = hoje.getMonth() + 1;
-
-  const isPast =
-    anoNum < atualAno || (anoNum === atualAno && mesNum < atualMes);
-
-  let admissaoAno = 0;
-  let admissaoMes = 0;
-
-  if (dataEntrada) {
-    const partes = dataEntrada.split("-");
-    admissaoAno = parseInt(partes[0], 10);
-    admissaoMes = parseInt(partes[1], 10);
-  }
-
-  const jaEstavaCadastrado =
-    admissaoAno > 0 &&
-    (anoNum > admissaoAno || (anoNum === admissaoAno && mesNum >= admissaoMes));
-
-  if (isPast && jaEstavaCadastrado) return "Atrasado";
-
-  return "Pendente";
-}
-
 function statusCombinado(detalhes, dataEntrada, mesNum, anoNum) {
   const existentes = detalhes.filter((d) => d.existe);
 
   if (existentes.length === 0)
-    return statusPresumido(dataEntrada, mesNum, anoNum);
+    return statusMesSemRegistro(dataEntrada, mesNum, anoNum);
 
   if (existentes.every((d) => d.pago)) return "Pago";
 
-  if (existentes.some((d) => d.mensalidade.status === "Atrasado"))
-    return "Atrasado";
-
-  return "Pendente";
+  // Atrasado = mês anterior ao atual; Pendente = mês atual; futuro = sem status
+  return statusDeNaoPago(mesNum, anoNum);
 }
 
 const MESES_OPCOES = gerarMeses();
+
+// Valores padrão ESTÁVEIS (mesma referência em toda renderização).
+// Usar `= []` direto nos parâmetros cria um array novo a cada render; como
+// esses arrays são dependências do useEffect abaixo, o efeito rodava a cada
+// renderização e sobrescrevia o que a pessoa digitava (valor, data e forma
+// de pagamento voltavam ao padrão — por isso "não deixava digitar").
+const LISTA_VAZIA = [];
 
 export default function ModalPagamento({
   nomeSocio,
@@ -124,12 +104,20 @@ export default function ModalPagamento({
   dataEntrada,
   mesPadrao,
   tipoExibicao = "Mensalidades",
-  mensalidades = [],
-  pagamentos = [],
-  dependentesDoSocio = [],
+  mensalidades = LISTA_VAZIA,
+  pagamentos = LISTA_VAZIA,
+  dependentesDoSocio = LISTA_VAZIA,
   onFechar,
   onSalvar,
 }) {
+  // se o mês pedido está fora da lista padrão (ex.: mensalidade antiga ou de
+  // outro ano), ele entra na lista — senão o select mostraria um mês e o
+  // pagamento seria registrado em outro
+  const opcoesMes =
+    mesPadrao && !MESES_OPCOES.includes(mesPadrao)
+      ? [mesPadrao, ...MESES_OPCOES]
+      : MESES_OPCOES;
+
   const [mes, setMes] = useState(() => mesPadrao ?? MESES_OPCOES[0]);
   const [valor, setValor] = useState("");
   const [data, setData] = useState("");
@@ -137,7 +125,7 @@ export default function ModalPagamento({
   const [confirmado, setConfirmado] = useState(false);
   const [erro, setErro] = useState("");
   const [isAlreadyPaid, setIsAlreadyPaid] = useState(false);
-  const [statusExibido, setStatusExibido] = useState("Pendente");
+  const [statusExibido, setStatusExibido] = useState(null);
 
   useEffect(() => {
     if (!mes || !socioId) return;
@@ -276,17 +264,19 @@ export default function ModalPagamento({
               <span className="text-blue-200 text-sm leading-none">
                 {nomeSocio}
               </span>
-              <span
-                className={`text-[10px] font-bold px-2 py-0.5 rounded-full select-none leading-none ${
-                  statusExibido === "Pago"
-                    ? "text-green-700 bg-green-100"
-                    : statusExibido === "Atrasado"
-                      ? "text-red-700 bg-red-100"
-                      : "text-amber-700 bg-amber-100"
-                }`}
-              >
-                {statusExibido}
-              </span>
+              {statusExibido && (
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full select-none leading-none ${
+                    statusExibido === "Pago"
+                      ? "text-green-700 bg-green-100"
+                      : statusExibido === "Atrasado"
+                        ? "text-red-700 bg-red-100"
+                        : "text-amber-700 bg-amber-100"
+                  }`}
+                >
+                  {statusExibido}
+                </span>
+              )}
             </div>
           </div>
           <button
@@ -314,13 +304,20 @@ export default function ModalPagamento({
               onChange={(e) => setMes(e.target.value)}
               className="w-full px-3.5 py-3.5 border-none rounded-xl bg-gray-100 text-sm outline-none focus:ring-2 focus:ring-blue-200"
             >
-              {MESES_OPCOES.map((m) => (
+              {opcoesMes.map((m) => (
                 <option key={m} value={m}>
                   {m}
                 </option>
               ))}
             </select>
           </div>
+
+          {isAlreadyPaid && (
+            <div className="bg-green-50 text-green-700 text-xs p-3 rounded-xl">
+              Este mês já está pago, por isso os campos ficam bloqueados.
+              Escolha outro mês de referência para registrar um novo pagamento.
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-gray-700 mb-1">

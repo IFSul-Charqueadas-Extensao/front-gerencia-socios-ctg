@@ -8,10 +8,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Users,
+  Plus,
 } from "lucide-react";
 import Layout from "../components/Layout";
 import EmptyState from "../components/EmptyState";
+import Paginacao, { ITENS_POR_PAGINA } from "../components/Paginacao";
 import ModalPagamento from "../components/ModalPagamento";
+import ModalAtualizarMensalidade from "../components/ModalAtualizarMensalidade";
 import { useAuth } from "../contexts/AuthContext";
 import { socioService } from "../services/socioService";
 import { mensalidadeService } from "../services/mensalidadeService";
@@ -19,32 +22,10 @@ import { pagamentoService } from "../services/pagamentoService";
 import { dependenteService } from "../services/dependenteService";
 import { useToast } from "../contexts/ToastContext";
 import { MESES_NOMES, iniciais, parseMoeda } from "../utils/formattingUtils";
+import { statusDeNaoPago, statusDoMes, statusMesSemRegistro } from "../utils/statusHelper";
+import { registrarPagamentoInstrutor, obterDependenteTitular, titularPagaInstrutor } from "../utils/pagamentoInstrutor";
 
 const MESES_CURTOS = MESES_NOMES.map((m) => m.slice(0, 3));
-
-function statusPresumido(dataEntrada, mesNum, anoNum) {
-  const hoje = new Date();
-  const atualAno = hoje.getFullYear();
-  const atualMes = hoje.getMonth() + 1;
-
-  const isPast =
-    anoNum < atualAno || (anoNum === atualAno && mesNum < atualMes);
-
-  let admissaoAno = 0;
-  let admissaoMes = 0;
-  if (dataEntrada) {
-    const partes = dataEntrada.split("-");
-    admissaoAno = parseInt(partes[0], 10);
-    admissaoMes = parseInt(partes[1], 10);
-  }
-
-  const jaEstavaCadastrado =
-    admissaoAno > 0 &&
-    (anoNum > admissaoAno || (anoNum === admissaoAno && mesNum >= admissaoMes));
-
-  if (isPast && jaEstavaCadastrado) return "Atrasado";
-  return "Pendente";
-}
 
 // Cálculo focado APENAS no sócio titular (Mensalidade Social - dependente_id nulo)
 function calcularCelulaMensalidade(socio, meMensalidades, mePagamentos, mesNum, anoNum) {
@@ -61,7 +42,7 @@ function calcularCelulaMensalidade(socio, meMensalidades, mePagamentos, mesNum, 
       mes: mesNum,
       ano: anoNum,
       valor: 0,
-      status: statusPresumido(socio.data_entrada, mesNum, anoNum),
+      status: statusMesSemRegistro(socio.data_entrada, mesNum, anoNum),
       data: null,
       existentes: [],
     };
@@ -74,7 +55,7 @@ function calcularCelulaMensalidade(socio, meMensalidades, mePagamentos, mesNum, 
     mes: mesNum,
     ano: anoNum,
     valor: Number(p ? p.valor_pago : m.valor),
-    status: m.status,
+    status: statusDoMes(m.status, mesNum, anoNum),
     data: pago && p ? p.data_pagamento : null,
     existentes: [{ mensalidade: m, pagamento: p, pago }],
   };
@@ -82,10 +63,9 @@ function calcularCelulaMensalidade(socio, meMensalidades, mePagamentos, mesNum, 
 
 // Cálculo focado em Instrutor (Dependentes e/ou Sócio Dançarino)
 function calcularCelulaInstrutor(socio, deps, meMensalidades, mePagamentos, mesNum, anoNum) {
-  const danca = socio.danca || socio.is_dancarino || socio.dancarino;
   const temDeps = deps && deps.length > 0;
 
-  if (!temDeps && !danca) {
+  if (!temDeps && !titularPagaInstrutor(socio)) {
     return {
       mes: mesNum,
       ano: anoNum,
@@ -124,7 +104,7 @@ function calcularCelulaInstrutor(socio, deps, meMensalidades, mePagamentos, mesN
         mes: mesNum,
         ano: anoNum,
         valor: 0,
-        status: statusPresumido(socio.data_entrada, mesNum, anoNum),
+        status: statusMesSemRegistro(socio.data_entrada, mesNum, anoNum),
         data: null,
         dependentesIncluidos: [],
         existentes: [],
@@ -136,14 +116,10 @@ function calcularCelulaInstrutor(socio, deps, meMensalidades, mePagamentos, mesN
       0,
     );
 
-    let status;
-    if (existentes.every((d) => d.pago)) {
-      status = "Pago";
-    } else if (existentes.some((d) => d.mensalidade.status === "Atrasado")) {
-      status = "Atrasado";
-    } else {
-      status = "Pendente";
-    }
+    // Atrasado = mês anterior ao atual; Pendente = mês atual; futuro = sem status
+    const status = existentes.every((d) => d.pago)
+      ? "Pago"
+      : statusDeNaoPago(mesNum, anoNum);
 
     const dataPagamento =
       existentes
@@ -169,7 +145,7 @@ function calcularCelulaInstrutor(socio, deps, meMensalidades, mePagamentos, mesN
     mes: mesNum,
     ano: anoNum,
     valor: 0,
-    status: statusPresumido(socio.data_entrada, mesNum, anoNum),
+    status: statusMesSemRegistro(socio.data_entrada, mesNum, anoNum),
     data: null,
     dependentesIncluidos: [socio.nome],
     existentes: [],
@@ -191,6 +167,10 @@ export default function Pagamentos() {
   const [filtroStatus, setFiltroStatus] = useState("Todos");
   const [tipoExibicao, setTipoExibicao] = useState("Mensalidades");
   const [modalAlvo, setModalAlvo] = useState(null);
+  // null = fechado; { socio, deps } = instrutor de um sócio; {} = mensalidades em geral
+  const [modalAtualizar, setModalAtualizar] = useState(null);
+  const [atualizando, setAtualizando] = useState(false);
+  const [pagina, setPagina] = useState(1);
 
   const carregarDados = useCallback(() => {
     setLoading(true);
@@ -242,9 +222,23 @@ export default function Pagamentos() {
           ? calcularCelulaMensalidade(s, mensalidades, pagamentos, mesNum, anoFoco)
           : calcularCelulaInstrutor(s, deps, mensalidades, pagamentos, mesNum, anoFoco);
       });
-      return { ...s, deps, colunas, statusFoco: colunas[colFocoIdx].status };
+      // A ordem da lista usa SEMPRE o mês/ano reais de hoje: se dependesse do
+      // ano exibido, as linhas mudariam de posição a cada troca de ano.
+      const celulaHoje =
+        anoFoco === anoAtualReal
+          ? colunas[mesAtualReal - 1]
+          : tipoExibicao === "Mensalidades"
+            ? calcularCelulaMensalidade(s, mensalidades, pagamentos, mesAtualReal, anoAtualReal)
+            : calcularCelulaInstrutor(s, deps, mensalidades, pagamentos, mesAtualReal, anoAtualReal);
+      return {
+        ...s,
+        deps,
+        colunas,
+        statusFoco: colunas[colFocoIdx].status,
+        statusOrdem: celulaHoje.status,
+      };
     });
-  }, [socios, mensalidades, pagamentos, dependentesPorSocio, anoFoco, tipoExibicao, colFocoIdx]);
+  }, [socios, mensalidades, pagamentos, dependentesPorSocio, anoFoco, tipoExibicao, colFocoIdx, mesAtualReal, anoAtualReal]);
 
   const totalPagos = linhas.filter((l) => l.statusFoco === "Pago").length;
   const totalPendentes = linhas.filter(
@@ -269,20 +263,30 @@ export default function Pagamentos() {
       return matchBusca && matchStatus;
     })
     .sort((a, b) => {
-      const ordemA = STATUS_ORDEM[a.statusFoco] ?? 1;
-      const ordemB = STATUS_ORDEM[b.statusFoco] ?? 1;
+      const ordemA = STATUS_ORDEM[a.statusOrdem] ?? 3;
+      const ordemB = STATUS_ORDEM[b.statusOrdem] ?? 3;
       if (ordemA !== ordemB) return ordemA - ordemB;
       return (a.nome || "").localeCompare(b.nome || "", "pt-BR");
     });
+
+  const totalPaginas = Math.max(1, Math.ceil(filtrados.length / ITENS_POR_PAGINA));
+  const paginaAtual = Math.min(pagina, totalPaginas);
+  const visiveis = filtrados.slice(
+    (paginaAtual - 1) * ITENS_POR_PAGINA,
+    paginaAtual * ITENS_POR_PAGINA,
+  );
+
+  function mudarPagina(p) {
+    setPagina(p);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   function abrirModal(socio, mesNum, anoNum) {
     if (!podeRegistrar) return;
 
     const deps = dependentesPorSocio[socio.id] || [];
-    const danca = socio.danca || socio.is_dancarino || socio.dancarino;
-
-    if (tipoExibicao === "Instrutor" && !danca && deps.length === 0) {
-      toast.error("Este sócio não dança e não possui dependentes para pagamento de instrutor.");
+    if (tipoExibicao === "Instrutor" && !titularPagaInstrutor(socio) && deps.length === 0) {
+      toast.error("Este sócio não paga instrutor e não possui dependentes.");
       return;
     }
 
@@ -341,71 +345,23 @@ export default function Pagamentos() {
         });
       } else {
         // Pagamento de Instrutor
-        const danca = socio.danca || socio.is_dancarino || socio.dancarino;
-        let listaDeps = [...(deps || [])];
+        const registrou = await registrarPagamentoInstrutor({
+          socio,
+          deps,
+          dependentes,
+          mensalidades,
+          mesNum,
+          anoNum,
+          valorNum,
+          dataIso,
+          formaPagamento,
+        });
 
-        // Se o sócio é dançarino e não possui dependente, cadastra o dependente automático com a estrutura esperada pelo banco
-        if (danca && listaDeps.length === 0) {
-          let autoDep = dependentes.find(
-            (d) => d.socio_titular_id === socio.id && d.is_titular_dancarino
-          );
-
-          if (!autoDep) {
-            autoDep = await dependenteService.create({
-              socio_titular_id: socio.id,
-              nome: `${socio.nome} (Titular)`,
-              cpf: socio.cpf || "000.000.000-00",
-              data_nascimento: socio.data_nascimento || null,
-              dancarino: true,
-              is_titular_dancarino: true,
-            });
-          }
-          listaDeps.push(autoDep);
-        }
-
-        if (listaDeps.length === 0) {
+        if (!registrou) {
           toast.error("Não há cobrança de instrutor para este sócio.");
           setLoading(false);
           setModalAlvo(null);
           return;
-        }
-
-        for (const dep of listaDeps) {
-          const mDep = mensalidades.find(
-            (mm) =>
-              mm.socio_id === socio.id &&
-              mm.mes === mesNum &&
-              mm.ano === anoNum &&
-              mm.dependente_id === dep.id,
-          );
-          let mDepId;
-          const valorPorDep = valorNum / listaDeps.length;
-
-          if (mDep) {
-            if (mDep.status === "Pago") continue;
-            await mensalidadeService.update(mDep.id, { ...mDep, status: "Pago" });
-            mDepId = mDep.id;
-          } else {
-            const dataVenc = `${anoNum}-${String(mesNum).padStart(2, "0")}-28`;
-            const nova = await mensalidadeService.create({
-              socio_id: socio.id,
-              dependente_id: dep.id,
-              mes: mesNum,
-              ano: anoNum,
-              valor: valorPorDep,
-              status: "Pago",
-              data_vencimento: dataVenc,
-            });
-            mDepId = nova.id;
-          }
-
-          await pagamentoService.create({
-            mensalidade_id: mDepId,
-            data_pagamento: dataIso,
-            forma_pagamento: formaPagamento,
-            valor_pago: mDep ? mDep.valor : valorPorDep,
-            multa_juros_aplicados: 0,
-          });
         }
       }
 
@@ -417,6 +373,78 @@ export default function Pagamentos() {
       setLoading(false);
     }
     setModalAlvo(null);
+  }
+
+  function abrirAtualizarInstrutor(socio) {
+    const deps = dependentesPorSocio[socio.id] || [];
+    if (!titularPagaInstrutor(socio) && deps.length === 0) {
+      toast.error("Este sócio não paga instrutor e não possui dependentes.");
+      return;
+    }
+    setModalAtualizar({ socio, deps });
+  }
+
+  // Reajuste: grava o plano montado pelo modal (cada item já traz o seu `valor`) —
+  // atualiza as mensalidades em aberto e cria as dos meses que ainda não existem.
+  // Em lotes, para não abrir dezenas de requisições de uma vez.
+  async function handleAtualizarMensalidades({ itens }) {
+    setAtualizando(true);
+
+    let atualizadas = 0;
+    let criadas = 0;
+    let falhas = 0;
+
+    try {
+      // sócio dançarino sem dependente: usa/cria o dependente "(Titular)"
+      if (modalAtualizar?.socio && itens.some((i) => i.titular)) {
+        const dep = await obterDependenteTitular(modalAtualizar.socio, dependentes);
+        itens.forEach((i) => {
+          if (i.titular) i.dependenteId = dep.id;
+        });
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error(`Erro ao preparar o instrutor: ${err.message}`);
+      setAtualizando(false);
+      return;
+    }
+
+    for (let i = 0; i < itens.length; i += 10) {
+      const lote = itens.slice(i, i + 10);
+      const resultados = await Promise.allSettled(
+        lote.map((item) =>
+          item.tipo === "atualizar"
+            ? mensalidadeService.update(item.m.id, { ...item.m, valor: item.valor })
+            : mensalidadeService.create({
+                socio_id: item.socioId,
+                dependente_id: item.dependenteId ?? null,
+                mes: item.mes,
+                ano: item.ano,
+                valor: item.valor,
+                status: "Pendente",
+                data_vencimento: `${item.ano}-${String(item.mes).padStart(2, "0")}-28`,
+              }),
+        ),
+      );
+      resultados.forEach((r, idx) => {
+        if (r.status !== "fulfilled") falhas++;
+        else if (lote[idx].tipo === "atualizar") atualizadas++;
+        else criadas++;
+      });
+    }
+
+    const rotulo = modalAtualizar?.socio ? "Instrutor" : "Mensalidade";
+    setAtualizando(false);
+    setModalAtualizar(null);
+
+    const resumo = `${atualizadas} atualizada(s) e ${criadas} criada(s)`;
+    if (falhas > 0) {
+      toast.error(`${falhas} mensalidade(s) falharam. ${resumo}.`);
+    } else {
+      toast.success(`${rotulo} atualizado: ${resumo}.`);
+    }
+
+    carregarDados();
   }
 
   if (loading) {
@@ -449,7 +477,10 @@ export default function Pagamentos() {
               {/* Switch Tipo de Exibição */}
               <div className="bg-gray-200 p-1 rounded-2xl flex items-center gap-1 shadow-inner">
                 <button
-                  onClick={() => setTipoExibicao("Mensalidades")}
+                  onClick={() => {
+                    setTipoExibicao("Mensalidades");
+                    setPagina(1);
+                  }}
                   className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border-none ${
                     tipoExibicao === "Mensalidades"
                       ? "bg-white text-[#1a3560] shadow-sm"
@@ -459,7 +490,10 @@ export default function Pagamentos() {
                   Mensalidades
                 </button>
                 <button
-                  onClick={() => setTipoExibicao("Instrutor")}
+                  onClick={() => {
+                    setTipoExibicao("Instrutor");
+                    setPagina(1);
+                  }}
                   className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border-none ${
                     tipoExibicao === "Instrutor"
                       ? "bg-white text-[#1a3560] shadow-sm"
@@ -547,15 +581,30 @@ export default function Pagamentos() {
                   type="text"
                   placeholder="Buscar sócio..."
                   value={busca}
-                  onChange={(e) => setBusca(e.target.value)}
+                  onChange={(e) => {
+                    setBusca(e.target.value);
+                    setPagina(1);
+                  }}
                   className="flex-1 py-3 border-none bg-transparent text-sm outline-none"
                 />
               </div>
               <div className="flex gap-2 flex-wrap">
+                {podeRegistrar && tipoExibicao === "Mensalidades" && (
+                  <button
+                    type="button"
+                    onClick={() => setModalAtualizar({})}
+                    className="px-4 py-3 rounded-xl text-sm font-semibold transition-colors cursor-pointer border-none bg-blue-600 text-white hover:bg-blue-700"
+                  >
+                    Atualizar Mensalidade
+                  </button>
+                )}
                 {["Todos", "Pago", "Pendente", "Atrasado"].map((label) => (
                   <button
                     key={label}
-                    onClick={() => setFiltroStatus(label)}
+                    onClick={() => {
+                      setFiltroStatus(label);
+                      setPagina(1);
+                    }}
                     className={`px-4 py-3 rounded-xl text-sm font-semibold transition-colors cursor-pointer border-none ${
                       filtroStatus === label
                         ? "bg-[#1a3560] text-white"
@@ -595,6 +644,8 @@ export default function Pagamentos() {
                 description="Tente ajustar os filtros."
               />
             ) : (
+              <>
+              <Paginacao pagina={paginaAtual} totalPaginas={totalPaginas} onChange={mudarPagina} className="py-3" />
               <div className="overflow-x-auto">
                 <table className="border-collapse text-xs whitespace-nowrap w-full">
                   <thead>
@@ -618,15 +669,16 @@ export default function Pagamentos() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filtrados.map((l) => (
+                    {visiveis.map((l) => (
                       <tr
                         key={l.id}
                         className="border-t border-gray-100 hover:bg-gray-50"
                       >
                         <td className="sticky left-0 z-10 bg-white px-4 py-2 border-r border-gray-100">
+                          <div className="flex items-center gap-2">
                           <Link
                             to={`/socios/${l.id}`}
-                            className="flex items-center gap-2 group"
+                            className="flex items-center gap-2 group flex-1 min-w-0"
                           >
                             <div className="w-7 h-7 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 font-bold text-[10px] shrink-0 group-hover:bg-[#1a3560] group-hover:text-white transition-colors">
                               {iniciais(l.nome)}
@@ -635,6 +687,18 @@ export default function Pagamentos() {
                               {l.nome}
                             </span>
                           </Link>
+                          {podeRegistrar && tipoExibicao === "Instrutor" && (
+                            <button
+                              type="button"
+                              onClick={() => abrirAtualizarInstrutor(l)}
+                              title={`Atualizar valor do instrutor — ${l.nome}`}
+                              aria-label={`Atualizar valor do instrutor de ${l.nome}`}
+                              className="bg-[#1a3560] text-white w-8 h-8 shrink-0 rounded-xl flex items-center justify-center hover:bg-blue-800 transition-colors cursor-pointer border-none shadow-[0_2px_8px_rgba(23,55,183,0.3)]"
+                            >
+                              <Plus size={16} />
+                            </button>
+                          )}
+                          </div>
                         </td>
                         {l.colunas.map((c, i) => {
                           const estaDestacado =
@@ -683,7 +747,7 @@ export default function Pagamentos() {
                               `}
                             >
                               <div className={`font-semibold ${corTexto}`}>
-                                {c.valor
+                                {c.valor || c.existentes?.length
                                   ? `R$ ${c.valor.toLocaleString("pt-BR", {
                                       minimumFractionDigits: 2,
                                     })}`
@@ -703,10 +767,24 @@ export default function Pagamentos() {
                   </tbody>
                 </table>
               </div>
+              <Paginacao pagina={paginaAtual} totalPaginas={totalPaginas} onChange={mudarPagina} className="py-3" />
+              </>
             )}
           </section>
         </div>
       </main>
+
+      {modalAtualizar && (
+        <ModalAtualizarMensalidade
+          socios={socios}
+          mensalidades={mensalidades}
+          socioAlvo={modalAtualizar.socio}
+          depsAlvo={modalAtualizar.deps}
+          processando={atualizando}
+          onFechar={() => setModalAtualizar(null)}
+          onConfirmar={handleAtualizarMensalidades}
+        />
+      )}
 
       {modalAlvo && (
         <ModalPagamento

@@ -111,7 +111,7 @@ export default function Painel() {
   const ultimosCadastros = useMemo(() => {
     return [...sociosFiltrados]
       .sort((a, b) => parseDate(b.data_entrada) - parseDate(a.data_entrada))
-      .slice(0, 5)
+      .slice(0, 3)
   }, [sociosFiltrados])
 
   if (loading) {
@@ -212,7 +212,7 @@ export default function Painel() {
                 description="Todos os sócios estão com a mensalidade em dia para este período."
               />
             ) : (
-              listInadimplentes.map(socio => (
+              listInadimplentes.slice(0, 3).map(socio => (
                 <Link
                   key={socio.id}
                   to={`/socios/${socio.id}`}

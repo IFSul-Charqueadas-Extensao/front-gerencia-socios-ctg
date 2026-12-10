@@ -4,6 +4,7 @@ import Layout from '../components/Layout'
 import Badge from '../components/Badge'
 import ModalPagamento from '../components/ModalPagamento'
 import ModalDependente from '../components/ModalDependente'
+import ModalFotoSocio from '../components/ModalFotoSocio'
 import { useAuth } from '../contexts/AuthContext'
 import { INVERNADAS } from '../data/constants'
 import { socioService } from '../services/socioService'
@@ -11,11 +12,12 @@ import { mensalidadeService } from '../services/mensalidadeService'
 import { pagamentoService } from '../services/pagamentoService'
 import { dependenteService } from '../services/dependenteService'
 import { useToast } from '../contexts/ToastContext'
-import { calcularStatusSocio } from '../utils/statusHelper'
+import { calcularStatusSocio, statusDeNaoPago } from '../utils/statusHelper'
+import { registrarPagamentoInstrutor, titularPagaInstrutor } from '../utils/pagamentoInstrutor'
 import { MESES_NOMES, iniciais, validarCPF, formatarCPF, formatarTelefone, formatarCEP, validarCEP, formatDateBR } from '../utils/formattingUtils'
 
 import { cartaoTradService } from "../services/cartaoTradService";
-import { IdCard, FileText } from 'lucide-react'
+import { IdCard, FileText, ClipboardList } from 'lucide-react'
 import { PARENTESCO_LABEL } from '../utils/dependenteMapper'
 
 export default function SocioDetalhe() {
@@ -32,8 +34,12 @@ export default function SocioDetalhe() {
   const podeEditarSocio = podeEscrever('socios')
   const podeRegistrarPagamento = podeEscrever('pagamentos')
 
-  const [modalPagamento, setModalPagamento] = useState(false)
+  // null = fechado; { tipo: 'Mensalidades' | 'Instrutor', mesStr: 'Março/2026' } = aberto
+  const [modalPagamento, setModalPagamento] = useState(null)
   const [modalDependente, setModalDependente] = useState(false)
+  const [modalFoto, setModalFoto] = useState(false)
+  const [salvandoFoto, setSalvandoFoto] = useState(false)
+  const [gerarCartaoAposFoto, setGerarCartaoAposFoto] = useState(false)
   const [dependentesSocio, setDependentesSocio] = useState([])
   const [editingDependente, setEditingDependente] = useState(null)
   const [mensalidades, setMensalidades] = useState([])
@@ -41,6 +47,7 @@ export default function SocioDetalhe() {
   const [cartaoTrad, setCartaoTrad] = useState(null);
   const [gerandoCartao, setGerandoCartao] = useState(false);
   const [gerandoContrato, setGerandoContrato] = useState(false)
+  const [gerandoPedido, setGerandoPedido] = useState(false)
   
   const carregarDados = useCallback(() => {
     setLoading(true)
@@ -121,6 +128,80 @@ export default function SocioDetalhe() {
     return calcularStatusSocio(form, mensalidades)
   }, [form?.status, form?.data_entrada, mensalidades])
 
+  // Linhas do Histórico de Pagamentos: uma por mês e categoria.
+  //  - Mensalidade = cobrança do sócio titular;
+  //  - Instrutor   = cobrança dos dependentes (somadas num único valor por mês).
+  // Se o mês atual ainda não tem registro, a linha aparece como Pendente para
+  // que haja onde clicar no "+" e registrar o pagamento.
+  const historico = useMemo(() => {
+    if (!form) return []
+
+    const grupos = new Map()
+
+    for (const m of mensalidades) {
+      const categoria = m.dependente_id ? 'Instrutor' : 'Mensalidade'
+      const chave = `${m.ano}-${m.mes}-${categoria}`
+      if (!grupos.has(chave)) {
+        grupos.set(chave, { categoria, mesNum: m.mes, anoNum: m.ano, itens: [] })
+      }
+      grupos.get(chave).itens.push(m)
+    }
+
+    const linhas = [...grupos.values()].map(g => {
+      const todosPagos = g.itens.every(m => m.status === 'Pago')
+      const valorNum = g.itens.reduce((acc, m) => {
+        const p = pagamentos.find(pg => pg.mensalidade_id === m.id)
+        return acc + Number(m.status === 'Pago' && p ? p.valor_pago : m.valor)
+      }, 0)
+      const datasPagas = g.itens
+        .filter(m => m.status === 'Pago')
+        .map(m => pagamentos.find(pg => pg.mensalidade_id === m.id)?.data_pagamento)
+        .filter(Boolean)
+        .sort()
+      const dataIso = todosPagos ? (datasPagas.at(-1) ?? null) : null
+
+      return {
+        categoria: g.categoria,
+        mesNum: g.mesNum,
+        anoNum: g.anoNum,
+        mes: `${MESES_NOMES[g.mesNum - 1]}/${g.anoNum}`,
+        valorNum,
+        valor: `R$ ${valorNum.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        status: todosPagos ? 'Pago' : statusDeNaoPago(g.mesNum, g.anoNum),
+        data: dataIso ? dataIso.split('-').reverse().join('/') : '—',
+      }
+    })
+
+    // linhas do mês atual que ainda não existem no banco
+    if (form.status !== 'Inativo') {
+      const hoje = new Date()
+      const mesNum = hoje.getMonth() + 1
+      const anoNum = hoje.getFullYear()
+      const categorias = ['Mensalidade']
+      if (dependentesSocio.length > 0 || titularPagaInstrutor(form)) categorias.push('Instrutor')
+
+      for (const categoria of categorias) {
+        if (linhas.some(l => l.categoria === categoria && l.mesNum === mesNum && l.anoNum === anoNum)) continue
+        linhas.push({
+          categoria,
+          mesNum,
+          anoNum,
+          mes: `${MESES_NOMES[mesNum - 1]}/${anoNum}`,
+          valorNum: 0,
+          valor: '—',
+          status: 'Pendente',
+          data: '—',
+        })
+      }
+    }
+
+    return linhas.sort((a, b) =>
+      b.anoNum - a.anoNum ||
+      b.mesNum - a.mesNum ||
+      (a.categoria === 'Mensalidade' ? -1 : 1) - (b.categoria === 'Mensalidade' ? -1 : 1)
+    )
+  }, [form, mensalidades, pagamentos, dependentesSocio])
+
   if (loading) {
     return (
       <Layout>
@@ -198,6 +279,33 @@ export default function SocioDetalhe() {
       })
   }
 
+  async function salvarFoto(novaFoto) {
+    if (!novaFoto) return
+    setSalvandoFoto(true)
+    try {
+      await socioService.update(id, { ...original, foto: novaFoto })
+      setOriginal(prev => ({ ...prev, foto: novaFoto }))
+      setForm(prev => ({ ...prev, foto: novaFoto }))
+      setModalFoto(false)
+      toast.success('Foto atualizada com sucesso!')
+      setSalvandoFoto(false)
+
+      if (gerarCartaoAposFoto) {
+        setGerarCartaoAposFoto(false)
+        await gerarCartao()
+      }
+    } catch (err) {
+      console.error(err)
+      setSalvandoFoto(false)
+      toast.error(err.isNetworkError ? err.message : `Erro ao atualizar a foto: ${err.message}`)
+    }
+  }
+
+  function fecharModalFoto() {
+    setModalFoto(false)
+    setGerarCartaoAposFoto(false)
+  }
+
   function cancelar() {
     setForm({ ...original })
     setSalvo(false)
@@ -257,9 +365,35 @@ export default function SocioDetalhe() {
       return isNaN(n) ? 80 : n
     }
     const valorNum = cleanValor(valorStr)
+    const tipoModal = modalPagamento?.tipo ?? 'Mensalidades'
+    setModalPagamento(null)
 
     setLoading(true)
     try {
+      if (tipoModal === 'Instrutor') {
+        const registrou = await registrarPagamentoInstrutor({
+          socio: { ...form, id: Number(id) },
+          deps: dependentesSocio,
+          dependentes: dependentesSocio,
+          mensalidades,
+          mesNum,
+          anoNum,
+          valorNum,
+          dataIso,
+          formaPagamento,
+        })
+
+        if (!registrou) {
+          toast.error('Não há cobrança de instrutor para este sócio.')
+          setLoading(false)
+          return
+        }
+
+        toast.success('Pagamento de instrutor registrado com sucesso!')
+        carregarDados()
+        return
+      }
+
       // 1. Buscar se mensalidade existe
       const m = mensalidades.find(
         mens => mens.mes === mesNum &&
@@ -325,7 +459,34 @@ export default function SocioDetalhe() {
     }
   }
 
-  async function handleGerarCartao() {
+  async function handleGerarPedidoCartao() {
+    setGerandoPedido(true)
+    try {
+      // import dinâmico: o jszip só é carregado quando alguém gera a ficha
+      const { gerarPedidoCartaoDocx } = await import('../utils/pedidoCartaoDocx')
+      await gerarPedidoCartaoDocx(form, cartaoTrad)
+    } catch (err) {
+      console.error(err)
+      toast.error(`Erro ao gerar o pedido de cartão: ${err.message || err}`)
+    } finally {
+      setGerandoPedido(false)
+    }
+  }
+
+  function handleGerarCartao() {
+    if (!form.foto) {
+      if (podeEditarSocio) {
+        setGerarCartaoAposFoto(true)
+        setModalFoto(true)
+      } else {
+        toast.error('O sócio precisa ter uma foto cadastrada para gerar o Cartão Tradicionalista.')
+      }
+      return
+    }
+    return gerarCartao()
+  }
+
+  async function gerarCartao() {
     setGerandoCartao(true)
     try {
       if (!cartaoTrad) {
@@ -344,9 +505,9 @@ export default function SocioDetalhe() {
     }
   }
 
-  const pagos     = form.pagamentos.filter(p => p.status === 'Pago').length
-  const pendentes = form.pagamentos.filter(p => p.status !== 'Pago').length
-  const somaPago  = form.pagamentos
+  const pagos     = historico.filter(p => p.status === 'Pago').length
+  const pendentes = historico.filter(p => p.status === 'Pendente' || p.status === 'Atrasado').length
+  const somaPago  = historico
     .filter(p => p.status === 'Pago')
     .reduce((acc, p) => acc + p.valorNum, 0)
   const totalPago = `R$ ${somaPago.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
@@ -366,17 +527,35 @@ export default function SocioDetalhe() {
 
         {/* Cabeçalho do sócio */}
         <div className="bg-white rounded-2xl p-6 shadow-[0_4px_12px_rgba(0,0,0,0.08)] mb-6 flex items-center gap-6 flex-wrap">
-          <div className="w-[80px] h-[80px] rounded-full overflow-hidden bg-[#1a3560] flex items-center justify-center text-white text-2xl font-bold shrink-0">
-            {form.foto ? (
-            <img
-              src={form.foto}
-              alt={form.nome}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            iniciais(form.nome)
-          )}
-        </div>
+          {(() => {
+            const avatar = form.foto ? (
+              <img
+                src={form.foto}
+                alt={form.nome}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              iniciais(form.nome)
+            )
+            const classeAvatar = 'w-[80px] h-[80px] rounded-full overflow-hidden bg-[#1a3560] flex items-center justify-center text-white text-2xl font-bold shrink-0'
+
+            return podeEditarSocio ? (
+              <button
+                type="button"
+                onClick={() => setModalFoto(true)}
+                title="Clique para alterar a foto"
+                aria-label="Alterar foto do sócio"
+                className={`${classeAvatar} relative group border-none p-0 cursor-pointer`}
+              >
+                {avatar}
+                <span className="absolute inset-0 bg-black/50 text-white text-xs font-semibold flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
+                  Alterar
+                </span>
+              </button>
+            ) : (
+              <div className={classeAvatar}>{avatar}</div>
+            )
+          })()}
           <div className="flex-1 min-w-0">
             <h1 className="text-[#1a3560] text-3xl font-bold mb-1 truncate">{form.nome}</h1>
             <p className="text-gray-500 text-sm mb-3">CPF: {form.cpf} · {form.status === 'Inativo' && form.data_desligamento
@@ -409,6 +588,15 @@ export default function SocioDetalhe() {
                 >
                   <FileText size={18} />
                   {gerandoContrato ? 'Gerando...' : 'Gerar Contrato (PDF)'}
+                </button>
+
+                <button
+                  onClick={handleGerarPedidoCartao}
+                  disabled={gerandoPedido}
+                  className="bg-[#1a3560] text-white px-5 py-3 rounded-xl font-bold text-sm hover:bg-blue-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                >
+                  <ClipboardList size={18} />
+                  {gerandoPedido ? 'Gerando...' : 'Gerar Pedido de Cartão'}
                 </button>
 
             </div>
@@ -620,14 +808,6 @@ export default function SocioDetalhe() {
         <section className="bg-white rounded-2xl shadow-[0_4px_12px_rgba(0,0,0,0.08)] mb-6 overflow-hidden">
           <div className="bg-[#eef1f8] px-6 py-4 border-b border-blue-100 flex justify-between items-center gap-3 flex-wrap">
             <span className="font-bold text-[#1a3560]">Histórico de Pagamentos</span>
-            {podeRegistrarPagamento && (
-              <button
-                onClick={() => setModalPagamento(true)}
-                className="bg-[#1a3560] text-white px-4 py-2 rounded-xl font-bold text-sm hover:bg-blue-800 transition-colors cursor-pointer shadow-[0_2px_8px_rgba(23,55,183,0.3)]"
-              >
-                + Registrar Pagamento
-              </button>
-            )}
           </div>
           <div className="p-6">
 
@@ -649,29 +829,57 @@ export default function SocioDetalhe() {
 
             {/* Tabela */}
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse min-w-[500px]">
+              <table className="w-full border-collapse min-w-[600px]">
                 <thead>
                   <tr>
-                    {['Mês', 'Valor', 'Status', 'Data de Pagamento'].map(h => (
-                      <th key={h} className="text-left py-3.5 px-4 border-b border-gray-200 text-sm font-semibold text-gray-600">
+                    {['Categoria', 'Mês', 'Valor', 'Status', 'Data de Pagamento', ''].map((h, i) => (
+                      <th key={i} className="text-left py-3.5 px-4 border-b border-gray-200 text-sm font-semibold text-gray-600">
                         {h}
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {form.pagamentos.map((p, i) => (
-                    <tr key={i} className="hover:bg-gray-50 transition-colors">
+                  {historico.map(p => (
+                    <tr key={`${p.anoNum}-${p.mesNum}-${p.categoria}`} className="hover:bg-gray-50 transition-colors">
+                      <td className="py-3.5 px-4 border-b border-gray-100 text-sm">{p.categoria}</td>
                       <td className="py-3.5 px-4 border-b border-gray-100 text-sm font-medium">{p.mes}</td>
                       <td className="py-3.5 px-4 border-b border-gray-100 text-sm">{p.valor}</td>
                       <td className="py-3.5 px-4 border-b border-gray-100">
-                        <Badge color={p.status === 'Pago' ? 'green' : p.status === 'Atrasado' ? 'red' : 'yellow'}>
-                          {p.status}
-                        </Badge>
+                        {p.status ? (
+                          <Badge color={p.status === 'Pago' ? 'green' : p.status === 'Atrasado' ? 'red' : 'yellow'}>
+                            {p.status}
+                          </Badge>
+                        ) : (
+                          <span className="text-gray-400 text-sm">—</span>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 border-b border-gray-100 text-sm text-gray-500">{p.data}</td>
+                      <td className="py-3.5 px-4 border-b border-gray-100 text-right">
+                        {podeRegistrarPagamento && (
+                          <button
+                            type="button"
+                            onClick={() => setModalPagamento({
+                              tipo: p.categoria === 'Instrutor' ? 'Instrutor' : 'Mensalidades',
+                              mesStr: p.mes,
+                            })}
+                            title={`Registrar pagamento de ${p.categoria.toLowerCase()} — ${p.mes}`}
+                            aria-label={`Registrar pagamento de ${p.categoria.toLowerCase()} de ${p.mes}`}
+                            className="bg-[#1a3560] text-white w-8 h-8 rounded-xl font-bold text-base leading-none hover:bg-blue-800 transition-colors cursor-pointer border-none shadow-[0_2px_8px_rgba(23,55,183,0.3)]"
+                          >
+                            +
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
+                  {historico.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-6 px-4 text-center text-sm text-gray-400">
+                        Nenhum pagamento registrado.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -687,9 +895,12 @@ export default function SocioDetalhe() {
           nomeSocio={form.nome}
           socioId={form.id}
           dataEntrada={form.data_entrada}
+          mesPadrao={modalPagamento.mesStr}
+          tipoExibicao={modalPagamento.tipo}
           mensalidades={mensalidades}
           pagamentos={pagamentos}
-          onFechar={() => setModalPagamento(false)}
+          dependentesDoSocio={dependentesSocio}
+          onFechar={() => setModalPagamento(null)}
           onSalvar={handleSalvarPagamento}
         />
       )}
@@ -701,6 +912,17 @@ export default function SocioDetalhe() {
           initial={editingDependente}
           onFechar={() => { setModalDependente(false); setEditingDependente(null) }}
           onSalvar={handleSalvarDependenteModal}
+        />
+      )}
+
+      {modalFoto && (
+        <ModalFotoSocio
+          nome={form.nome}
+          fotoAtual={form.foto}
+          salvando={salvandoFoto}
+          aviso={gerarCartaoAposFoto ? 'O Cartão Tradicionalista exige uma foto do sócio. Envie uma imagem e o cartão será gerado em seguida.' : ''}
+          onCancelar={fecharModalFoto}
+          onSalvar={salvarFoto}
         />
       )}
     </Layout>

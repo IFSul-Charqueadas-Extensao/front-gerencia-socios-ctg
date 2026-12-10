@@ -187,8 +187,13 @@ export default function Relatorios() {
       } else if (tipoRelatorio === 'Relatório Financeiro') {
         const matches = {}
 
+        const agora = new Date()
+        const anoCorrente = agora.getFullYear()
+        const mesCorrente = agora.getMonth() + 1
+
         mensalidadesData.forEach(m => {
-          // Filtro por mês específico se selecionado
+          if (m.ano > anoCorrente || (m.ano === anoCorrente && m.mes > mesCorrente)) return
+
           if (tipoFiltroTemporal === 'mes' && filtroMes !== 'Todos') {
             if (m.mes !== filtroMesNum || m.ano !== filtroAnoNum) return
           }

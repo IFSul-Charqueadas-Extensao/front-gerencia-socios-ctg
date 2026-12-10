@@ -1,10 +1,12 @@
 import { useState, useEffect, useMemo } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { ChevronRight, Users } from 'lucide-react'
+import { ChevronRight, Trash2, Users } from 'lucide-react'
 import Layout from '../components/Layout'
 import Badge from '../components/Badge'
 import ModalDesligamento from '../components/ModalDesligamento'
+import ModalExcluirSocio from '../components/ModalExcluirSocio'
 import EmptyState from '../components/EmptyState'
+import Paginacao, { ITENS_POR_PAGINA } from '../components/Paginacao'
 import { INVERNADAS } from '../data/constants'
 import { useToast } from '../contexts/ToastContext'
 import { calcularStatusSocio, levantarPendenciasFinanceiras } from '../utils/statusHelper'
@@ -27,7 +29,9 @@ export default function Socios() {
   const navigate = useNavigate()
   const location = useLocation()
   const toast = useToast()
-  const { podeEscrever } = useAuth()
+  const { podeEscrever, papel } = useAuth()
+  // a API só aceita a exclusão total de sócio vinda de um administrador
+  const podeExcluirSocio = papel === 'admin'
   const [dadosIniciais, setDadosIniciais] = useState([])
   const [loading, setLoading] = useState(true)
   const [ordenacao, setOrdenacao] = useState('Nome (A-Z)')
@@ -38,6 +42,9 @@ export default function Socios() {
   const [mensalidades, setMensalidades] = useState([])
   const [socioParaDesligar, setSocioParaDesligar] = useState(null)
   const [alterandoId, setAlterandoId] = useState(null)
+  const [socioParaExcluir, setSocioParaExcluir] = useState(null)
+  const [excluindoId, setExcluindoId] = useState(null)
+  const [pagina, setPagina] = useState(1)
 
   useEffect(() => {
     Promise.all([      
@@ -110,6 +117,23 @@ export default function Socios() {
     }
   }
 
+  async function confirmarExclusao() {
+    const socio = socioParaExcluir
+    setExcluindoId(socio.id)
+    try {
+      await socioService.delete(socio.id)
+      setDadosIniciais(prev => prev.filter(s => s.id !== socio.id))
+      setMensalidades(prev => prev.filter(m => Number(m.socio_id) !== Number(socio.id)))
+      setSocioParaExcluir(null)
+      toast.success('Sócio excluído com sucesso!')
+    } catch (err) {
+      console.error(err)
+      toast.error(`Erro ao excluir sócio: ${err.message || err}`)
+    } finally {
+      setExcluindoId(null)
+    }
+  }
+
   const filtrados = useMemo(() => {
     return dadosIniciais.filter(s => {
       const buscaDigitos = busca.replace(/\D/g, '')
@@ -148,6 +172,18 @@ export default function Socios() {
     })
   }, [filtrados, ordenacao])
 
+  const totalPaginas = Math.max(1, Math.ceil(ordenados.length / ITENS_POR_PAGINA))
+  const paginaAtual = Math.min(pagina, totalPaginas)
+  const visiveis = useMemo(
+    () => ordenados.slice((paginaAtual - 1) * ITENS_POR_PAGINA, paginaAtual * ITENS_POR_PAGINA),
+    [ordenados, paginaAtual]
+  )
+
+  function mudarPagina(p) {
+    setPagina(p)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   return (
     <Layout>
       <main className="flex-1 bg-[#f0f2f5]">
@@ -158,18 +194,6 @@ export default function Socios() {
               <h1 className="text-[#1a3560] text-3xl font-bold">Sócios</h1>
               <p className="text-gray-500">Gerenciar cadastro de sócios do CTG</p>
             </div>
-            {/* Só quem pode alterar sócios vê a ação de cadastro.
-                A rota e a API barram o acesso de qualquer forma. */}
-            {podeEscrever('socios') && (
-              <div className="flex gap-2.5 flex-wrap">
-                <Link
-                  to="/socios/novo"
-                  className="bg-blue-600 text-white px-4 py-3 rounded-xl font-bold text-sm hover:bg-blue-700 transition-colors shadow-[0_4px_12px_rgba(37,99,235,0.3)] no-underline"
-                >
-                  Cadastrar novo sócio
-                </Link>
-              </div>
-            )}
           </div>
 
           <section className="bg-white rounded-2xl p-6 shadow-[0_4px_12px_rgba(0,0,0,0.08)] mb-6">
@@ -179,25 +203,24 @@ export default function Socios() {
                 type="text"
                 placeholder="Buscar por nome ou CPF..."
                 value={busca}
-                onChange={e => setBusca(e.target.value)}
+                onChange={e => { setBusca(e.target.value); setPagina(1) }}
                 className={inputClass}
               />
-              <select value={categoria} onChange={e => setCategoria(e.target.value)} className={inputClass}>
+              <select value={categoria} onChange={e => { setCategoria(e.target.value); setPagina(1) }} className={inputClass}>
                 <option>Todas as Categorias</option>
                 <option>Ativo</option>
                 <option>Inativo</option>
               </select>
-              <select value={status} onChange={e => setStatus(e.target.value)} className={inputClass}>
+              <select value={status} onChange={e => { setStatus(e.target.value); setPagina(1) }} className={inputClass}>
                 <option>Todos os Status</option>
                 <option>Em dia</option>
                 <option>Atrasado</option>
                 <option>Pendente</option>
-                <option>Inativo</option>
               </select>
-              <select value={invernada} onChange={e => setInvernada(e.target.value)} className={inputClass}>
+              <select value={invernada} onChange={e => { setInvernada(e.target.value); setPagina(1) }} className={inputClass}>
                 {INVERNADAS_FILTRO.map(inv => <option key={inv}>{inv}</option>)}
               </select>
-              <select value={ordenacao} onChange={e => setOrdenacao(e.target.value)} className={inputClass}>
+              <select value={ordenacao} onChange={e => { setOrdenacao(e.target.value); setPagina(1) }} className={inputClass}>
                 <option value="Nome (A-Z)">Nome (A-Z)</option>
                 <option value="Nome (Z-A)">Nome (Z-A)</option>
                 <option value="Mais Recentes">Mais Recentes</option>
@@ -208,11 +231,23 @@ export default function Socios() {
           </section>
 
           <section className="bg-white rounded-2xl p-6 shadow-[0_4px_12px_rgba(0,0,0,0.08)] mb-6">
-            {!loading && (
-              <p className="text-gray-500 mb-4 text-sm">
-                Mostrando <span className="font-semibold">{filtrados.length}</span> de {dadosIniciais.length} sócios
-              </p>
-            )}
+            <div className="flex justify-between items-center gap-3 mb-4 flex-wrap">
+              {!loading ? (
+                <p className="text-gray-500 text-sm">
+                  Mostrando <span className="font-semibold">{visiveis.length}</span> de {filtrados.length} sócios{filtrados.length !== dadosIniciais.length && ` (${dadosIniciais.length} no total)`}
+                </p>
+              ) : <span />}
+              {/* Só quem pode alterar sócios vê a ação de cadastro.
+                  A rota e a API barram o acesso de qualquer forma. */}
+              {podeEscrever('socios') && (
+                <Link
+                  to="/socios/novo"
+                  className="bg-blue-600 text-white px-4 py-3 rounded-xl font-bold text-sm hover:bg-blue-700 transition-colors shadow-[0_4px_12px_rgba(37,99,235,0.3)] no-underline"
+                >
+                  Cadastrar novo sócio
+                </Link>
+              )}
+            </div>
 
             {loading ? (
               <div className="flex flex-col items-center justify-center py-12">
@@ -226,17 +261,19 @@ export default function Socios() {
                 description="Tente ajustar os filtros para ver resultados."
               />
             ) : (
+              <>
+              <Paginacao pagina={paginaAtual} totalPaginas={totalPaginas} onChange={mudarPagina} className="mb-4" />
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse min-w-[800px]">
                   <thead>
                     <tr>
-                      {['Foto', 'Nome', 'CPF', 'Endereço', 'Categoria', 'Invernada', 'Dep.', 'Mensalidade', ''].map(h => (
+                      {['Foto', 'Nome', 'CPF', 'Endereço', 'Categoria', 'Invernada', 'Dep.', 'Mensalidade', ...(podeExcluirSocio ? ['Excluir'] : []), ''].map(h => (
                         <th key={h} className="text-left py-3.5 px-2.5 border-b border-gray-200 text-sm font-semibold text-gray-600">{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {ordenados.map(s => (
+                    {visiveis.map(s => (
                       <tr
                         key={s.id}
                         className="cursor-pointer hover:bg-blue-50 transition-colors"
@@ -293,6 +330,21 @@ export default function Socios() {
                             {s.mensalidade}
                           </Badge>
                         </td>
+                        {podeExcluirSocio && (
+                          <td className="py-4 px-2.5 border-b border-gray-100" onClick={e => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => setSocioParaExcluir(s)}
+                              disabled={excluindoId === s.id}
+                              title="Excluir sócio definitivamente"
+                              aria-label={`Excluir sócio ${s.nome}`}
+                              className="inline-flex items-center gap-1.5 bg-white border border-red-300 text-red-600 px-3 py-2 rounded-xl font-bold text-xs hover:bg-red-600 hover:text-white transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            >
+                              <Trash2 size={14} />
+                              Excluir
+                            </button>
+                          </td>
+                        )}
                         <td className="py-4 px-2.5 border-b border-gray-100 text-blue-400">
                           <ChevronRight size={18} />
                         </td>
@@ -301,6 +353,8 @@ export default function Socios() {
                   </tbody>
                 </table>
               </div>
+              <Paginacao pagina={paginaAtual} totalPaginas={totalPaginas} onChange={mudarPagina} className="mt-4" />
+              </>
             )}
           </section>
 
@@ -314,6 +368,16 @@ export default function Socios() {
           processando={alterandoId === socioParaDesligar.id}
           onCancelar={() => setSocioParaDesligar(null)}
           onConfirmar={confirmarDesligamento}
+        />
+      )}
+
+      {socioParaExcluir && (
+        <ModalExcluirSocio
+          nomeSocio={socioParaExcluir.nome}
+          totalDependentes={socioParaExcluir.dependentes}
+          processando={excluindoId === socioParaExcluir.id}
+          onCancelar={() => setSocioParaExcluir(null)}
+          onConfirmar={confirmarExclusao}
         />
       )}
     </Layout>

@@ -97,3 +97,43 @@ export function levantarPendenciasFinanceiras(socio, mensalidadesData) {
     temPendencia: abertas.length > 0 || statusAuto === 'Atrasado',
   }
 }
+
+
+// ---------------------------------------------------------------------------
+// Status de um MÊS de cobrança (grade de Pagamentos, modal e histórico do sócio)
+//
+// Regra:
+//   - Pago      → já quitado;
+//   - Atrasado  → NÃO pago e o mês é ANTERIOR ao mês atual;
+//   - Pendente  → NÃO pago e o mês é EXATAMENTE o mês atual;
+//   - null      → sem status: mês futuro (Pendente nunca passa do mês atual)
+//                 ou mês anterior à entrada do sócio (não havia cobrança).
+// O status gravado no banco para meses não pagos ('Pendente'/'Atrasado') é
+// ignorado de propósito: o que vale é a posição do mês em relação a hoje.
+// ---------------------------------------------------------------------------
+
+/** Status de um mês que NÃO foi pago, conforme a posição em relação ao mês atual */
+export function statusDeNaoPago(mesNum, anoNum) {
+  const hoje = new Date()
+  const anoAtual = hoje.getFullYear()
+  const mesAtual = hoje.getMonth() + 1
+
+  if (anoNum < anoAtual || (anoNum === anoAtual && mesNum < mesAtual)) return 'Atrasado'
+  if (anoNum === anoAtual && mesNum === mesAtual) return 'Pendente'
+  return null
+}
+
+/** Status de um mês que possui mensalidade registrada (statusBruto vem do banco) */
+export function statusDoMes(statusBruto, mesNum, anoNum) {
+  if (statusBruto === 'Pago') return 'Pago'
+  return statusDeNaoPago(mesNum, anoNum)
+}
+
+/** Status de um mês SEM mensalidade registrada (considera a data de entrada do sócio) */
+export function statusMesSemRegistro(dataEntrada, mesNum, anoNum) {
+  if (dataEntrada) {
+    const [entradaAno, entradaMes] = dataEntrada.split('-').map(n => parseInt(n, 10))
+    if (anoNum < entradaAno || (anoNum === entradaAno && mesNum < entradaMes)) return null
+  }
+  return statusDeNaoPago(mesNum, anoNum)
+}
