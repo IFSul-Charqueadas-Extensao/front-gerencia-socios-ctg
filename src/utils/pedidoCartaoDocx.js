@@ -1,9 +1,6 @@
 import JSZip from 'jszip'
 import { CTG } from '../data/constants'
 import { formatDateBR } from './formattingUtils'
-// O modelo é a "Ficha de Pedido do Cartão Tradicionalista" original, com
-// marcadores {{CAMPO}} colocados logo após cada rótulo. Para trocar o modelo,
-// substitua este arquivo mantendo os marcadores (lista em montarCampos).
 import modeloUrl from '../assets/modelos/ficha-pedido-cartao.docx?url'
 
 const MIME_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -24,7 +21,7 @@ const texto = (v) => (v == null ? '' : String(v).trim())
  * (RG, RT, piquete) fica vazio para ser preenchido à mão depois de impresso.
  *
  * @param {object} socio  objeto do socioMapper (ficha do sócio)
- * @param {object|null} cartao  cartão tradicionalista já gerado para o sócio, se houver
+ * @param {object|null} cartao  comprovante de vínculo já gerado para o sócio, se houver
  */
 export function montarCampos(socio, cartao) {
   const rua = texto(socio.logradouro)

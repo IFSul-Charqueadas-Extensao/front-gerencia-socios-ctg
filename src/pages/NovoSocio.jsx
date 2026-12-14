@@ -137,7 +137,7 @@ export default function NovoSocio() {
     setGerandoCartao(true)
     cartaoTradService.criarEGerarPdf(socioCriado.id)
       .then(() => {
-        toast.success('Cartão tradicionalista gerado com sucesso!')
+        toast.success('Comprovante de Vínculo gerado com sucesso!')
       })
       .catch(err => {
         console.error(err)
@@ -368,7 +368,7 @@ export default function NovoSocio() {
                     Sócio cadastrado com sucesso!
                   </h2>
                   <p className="text-sm text-green-700">
-                    Você pode gerar agora o Cartão Tradicionalista (PDF) de <strong>{socioCriado.nome}</strong>,
+                    Você pode gerar agora o Comprovante de Vínculo (PDF) de <strong>{socioCriado.nome}</strong>,
                     ou fazer isso depois na tela de detalhes do sócio.
                   </p>
                 </div>
@@ -379,7 +379,7 @@ export default function NovoSocio() {
                     className="bg-[#047df6] text-white px-5 py-3 rounded-xl font-bold text-sm hover:bg-[#0366d6] transition-colors shadow-[0_4px_12px_rgba(4,125,246,0.3)] cursor-pointer disabled:opacity-50 flex items-center gap-2"
                   >
                     <IdCard size={18} />
-                    {gerandoCartao ? 'Gerando...' : 'Gerar Cartão Tradicionalista (PDF)'}
+                    {gerandoCartao ? 'Gerando...' : 'Gerar Comprovante de Vínculo (PDF)'}
                   </button>
                   <button
                     onClick={() => navigate('/socios')}

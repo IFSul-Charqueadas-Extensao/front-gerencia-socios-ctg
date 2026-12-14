@@ -5,6 +5,7 @@ import { titularPagaInstrutor } from "../utils/pagamentoInstrutor";
 
 // Quantos meses (a partir do atual) o reajuste abrange: de 1 a 12.
 const SEM_DEPS = [];
+const SEM_MAPA = {};
 const OPCOES_MESES = Array.from({ length: 12 }, (_, i) => i + 1);
 
 const moeda = (v) =>
@@ -50,7 +51,11 @@ function estiloVariacao(valor) {
  * Modo Instrutor (`socioAlvo` informado): só o sócio da linha. O valor é o total
  * do mês e é dividido entre os dependentes (ou fica com o titular dançarino).
  *
- * Em ambos:
+ * Modo Instrutor geral (`instrutorGeral`): todos os sócios ativos (ou de uma
+ * invernada) que pagam instrutor. O novo valor vale para cada dependente (ou
+ * para o titular dançarino), sem divisão.
+ *
+ * Em todos:
  *  - mensalidade existente e NÃO paga → recebe o novo valor;
  *  - mês sem mensalidade dentro do período → é criada como Pendente;
  *  - mensalidade paga, meses passados e meses fora do período → nunca mudam.
@@ -60,11 +65,14 @@ export default function ModalAtualizarMensalidade({
   mensalidades,
   socioAlvo = null,
   depsAlvo = SEM_DEPS,
+  instrutorGeral = false,
+  dependentesPorSocio = SEM_MAPA,
   processando,
   onFechar,
   onConfirmar,
 }) {
   const modoInstrutor = !!socioAlvo;
+  const modoInstrutorGeral = !modoInstrutor && !!instrutorGeral;
 
   const [valorTexto, setValorTexto] = useState("");
   const [meses, setMeses] = useState(1);
@@ -101,7 +109,16 @@ export default function ModalAtualizarMensalidade({
     } else {
       alvos = socios
         .filter((s) => s.status === "Ativo" && (!porInvernada || s.invernada === invernada))
-        .map((s) => ({ socio: s, linhas: [{ dependenteId: null }] }));
+        .map((s) => {
+          if (!modoInstrutorGeral) return { socio: s, linhas: [{ dependenteId: null }] };
+          const deps = dependentesPorSocio[s.id] || [];
+          const linhas = deps.length
+            ? deps.map((d) => ({ dependenteId: d.id }))
+            : titularPagaInstrutor(s)
+              ? [{ dependenteId: null, titular: true }]
+              : [];
+          return { socio: s, linhas };
+        });
     }
 
     const itens = [];
@@ -133,7 +150,12 @@ export default function ModalAtualizarMensalidade({
           const [ano, mes] = somarMeses(anoAtual, mesAtual, i);
           if (chave(ano, mes) < chaveEntrada) continue; // ainda não era sócio
 
-          const base = { indice: i, k, n: linhas.length };
+          // só o modo Instrutor individual divide o total entre os dependentes
+          const base = {
+            indice: i,
+            k: modoInstrutor ? k : 0,
+            n: modoInstrutor ? linhas.length : 1,
+          };
           const existente = porChave.get(chave(ano, mes));
           if (existente) {
             if (existente.status === "Pago") continue;
@@ -155,7 +177,7 @@ export default function ModalAtualizarMensalidade({
     }
 
     return itens;
-  }, [socios, mensalidades, socioAlvo, depsAlvo, modoInstrutor, porInvernada, invernada, meses, mesAtual, anoAtual]);
+  }, [socios, mensalidades, socioAlvo, depsAlvo, modoInstrutor, modoInstrutorGeral, dependentesPorSocio, porInvernada, invernada, meses, mesAtual, anoAtual]);
 
   // valor final de cada item (no modo Instrutor, a parcela do total)
   const valorDoItem = (i) => dividir(novoValor, i.n)[i.k];
@@ -178,7 +200,7 @@ export default function ModalAtualizarMensalidade({
 
   const podeConfirmar = novoValor !== null && plano.length > 0 && !processando;
 
-  const titulo = modoInstrutor ? "Atualizar Instrutor" : "Atualizar Mensalidade";
+  const titulo = modoInstrutor || modoInstrutorGeral ? "Atualizar Instrutor" : "Atualizar Mensalidade";
 
   return (
     <div className="fixed inset-0 bg-black/50 z-[999] flex items-center justify-center p-4 overflow-y-auto">
@@ -213,7 +235,9 @@ export default function ModalAtualizarMensalidade({
             <label className="block text-xs font-bold text-gray-700 mb-1">
               {modoInstrutor
                 ? "Novo valor do instrutor por mês (R$)"
-                : "Novo valor da mensalidade (R$)"}
+                : modoInstrutorGeral
+                  ? "Novo valor do instrutor por mês (R$)"
+                  : "Novo valor da mensalidade (R$)"}
             </label>
             <input
               type="text"
@@ -267,7 +291,9 @@ export default function ModalAtualizarMensalidade({
               <p className="text-xs text-gray-500 mt-1">
                 {porInvernada
                   ? "Somente os sócios da invernada escolhida serão reajustados."
-                  : "Desligado: o novo valor vale para todos os sócios ativos."}
+                  : modoInstrutorGeral
+                    ? "Desligado: o novo valor vale para todos os sócios ativos que pagam instrutor."
+                    : "Desligado: o novo valor vale para todos os sócios ativos."}
               </p>
 
               {porInvernada && (

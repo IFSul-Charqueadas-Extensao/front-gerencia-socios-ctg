@@ -123,7 +123,7 @@ export function MiniCartao() {
   return (
     <div className="lp-mini lp-mini-cartao" aria-hidden="true">
       <span className="lp-cartao-faixa" />
-      <small>Cartão tradicionalista</small>
+      <small>Comprovante de Vínculo</small>
       <b>Laura Fontoura</b>
       <span className="lp-cartao-num">Nº 0482 · válido até 2027</span>
     </div>

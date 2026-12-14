@@ -26,7 +26,7 @@ export default function ModalExcluirSocio({ nomeSocio, totalDependentes = 0, pro
                 : 'os dependentes vinculados, se houver;'}
             </li>
             <li>todas as mensalidades e o histórico de pagamentos;</li>
-            <li>o cartão tradicionalista.</li>
+            <li>o comprovante de vínculo.</li>
           </ul>
           <p className="mt-2">
             Se a intenção for apenas encerrar a sociedade, use <strong>Desligar</strong>, que

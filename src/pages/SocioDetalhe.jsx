@@ -473,13 +473,16 @@ export default function SocioDetalhe() {
     }
   }
 
+  const socioInativo = form.status === 'Inativo'
+
   function handleGerarCartao() {
+    if (socioInativo) return
     if (!form.foto) {
       if (podeEditarSocio) {
         setGerarCartaoAposFoto(true)
         setModalFoto(true)
       } else {
-        toast.error('O sócio precisa ter uma foto cadastrada para gerar o Cartão Tradicionalista.')
+        toast.error('O sócio precisa ter uma foto cadastrada para gerar o Comprovante de Vínculo.')
       }
       return
     }
@@ -499,7 +502,7 @@ export default function SocioDetalhe() {
       toast.success('Cartão gerado com sucesso!')
     } catch (erro) {
       console.error(erro)
-      toast.error(`Erro ao gerar cartão: ${erro.message || 'Erro ao gerar o cartão tradicionalista.'}`)
+      toast.error(`Erro ao gerar cartão: ${erro.message || 'Erro ao gerar o comprovante de vínculo.'}`)
     } finally {
       setGerandoCartao(false)
     }
@@ -570,15 +573,20 @@ export default function SocioDetalhe() {
 
                 <button
                   onClick={handleGerarCartao}
-                  disabled={gerandoCartao}
-                  className="bg-[#047df6] text-white px-5 py-3 rounded-xl font-bold text-sm hover:bg-[#0366d6] transition-colors shadow-[0_4px_12px_rgba(4,125,246,0.3)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                  disabled={gerandoCartao || socioInativo}
+                  title={socioInativo ? 'Sócio inativo' : undefined}
+                  className={`px-5 py-3 rounded-xl font-bold text-sm transition-colors flex items-center gap-2 ${
+                    socioInativo
+                      ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                      : 'bg-[#047df6] text-white hover:bg-[#0366d6] shadow-[0_4px_12px_rgba(4,125,246,0.3)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
+                  }`}
                 >
                   <IdCard size={18} />
                   {gerandoCartao
                     ? 'Gerando...'
                     : cartaoTrad
-                    ? 'Reimprimir Cartão Tradicionalista'
-                    : 'Gerar Cartão Tradicionalista (PDF)'}
+                    ? 'Reimprimir Comprovante de Vínculo'
+                    : 'Gerar Comprovante de Vínculo (PDF)'}
                 </button>
               
                 <button
@@ -920,7 +928,7 @@ export default function SocioDetalhe() {
           nome={form.nome}
           fotoAtual={form.foto}
           salvando={salvandoFoto}
-          aviso={gerarCartaoAposFoto ? 'O Cartão Tradicionalista exige uma foto do sócio. Envie uma imagem e o cartão será gerado em seguida.' : ''}
+          aviso={gerarCartaoAposFoto ? 'O Comprovante de Vínculo exige uma foto do sócio. Envie uma imagem e o cartão será gerado em seguida.' : ''}
           onCancelar={fecharModalFoto}
           onSalvar={salvarFoto}
         />

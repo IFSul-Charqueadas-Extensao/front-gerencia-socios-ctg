@@ -396,10 +396,16 @@ export default function Pagamentos() {
 
     try {
       // sócio dançarino sem dependente: usa/cria o dependente "(Titular)"
-      if (modalAtualizar?.socio && itens.some((i) => i.titular)) {
-        const dep = await obterDependenteTitular(modalAtualizar.socio, dependentes);
+      const idsTitulares = [...new Set(itens.filter((i) => i.titular).map((i) => i.socioId))];
+      for (const socioId of idsTitulares) {
+        const socioTitular =
+          modalAtualizar?.socio?.id === socioId
+            ? modalAtualizar.socio
+            : socios.find((s) => s.id === socioId);
+        if (!socioTitular) continue;
+        const dep = await obterDependenteTitular(socioTitular, dependentes);
         itens.forEach((i) => {
-          if (i.titular) i.dependenteId = dep.id;
+          if (i.titular && i.socioId === socioId) i.dependenteId = dep.id;
         });
       }
     } catch (err) {
@@ -433,7 +439,7 @@ export default function Pagamentos() {
       });
     }
 
-    const rotulo = modalAtualizar?.socio ? "Instrutor" : "Mensalidade";
+    const rotulo = modalAtualizar?.socio || modalAtualizar?.instrutorGeral ? "Instrutor" : "Mensalidade";
     setAtualizando(false);
     setModalAtualizar(null);
 
@@ -473,56 +479,6 @@ export default function Pagamentos() {
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
-              {/* Switch Tipo de Exibição */}
-              <div className="bg-gray-200 p-1 rounded-2xl flex items-center gap-1 shadow-inner">
-                <button
-                  onClick={() => {
-                    setTipoExibicao("Mensalidades");
-                    setPagina(1);
-                  }}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border-none ${
-                    tipoExibicao === "Mensalidades"
-                      ? "bg-white text-[#1a3560] shadow-sm"
-                      : "text-gray-600 hover:text-gray-800"
-                  }`}
-                >
-                  Mensalidades
-                </button>
-                <button
-                  onClick={() => {
-                    setTipoExibicao("Instrutor");
-                    setPagina(1);
-                  }}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border-none ${
-                    tipoExibicao === "Instrutor"
-                      ? "bg-white text-[#1a3560] shadow-sm"
-                      : "text-gray-600 hover:text-gray-800"
-                  }`}
-                >
-                  Instrutor
-                </button>
-              </div>
-
-              {/* Navegação de Ano */}
-              <div className="flex items-center gap-1 bg-white rounded-2xl px-3 py-2 shadow-[0_4px_12px_rgba(0,0,0,0.08)]">
-                <button
-                  onClick={() => setAnoFoco((a) => a - 1)}
-                  className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-[#1a3560] hover:bg-gray-100 cursor-pointer bg-transparent border-none transition-colors"
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <span className="text-[#1a3560] font-bold text-sm min-w-[64px] text-center px-1">
-                  {anoFoco}
-                </span>
-                <button
-                  onClick={() => setAnoFoco((a) => a + 1)}
-                  className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-[#1a3560] hover:bg-gray-100 cursor-pointer bg-transparent border-none transition-colors"
-                >
-                  <ChevronRight size={16} />
-                </button>
-              </div>
-            </div>
           </div>
 
           {/* Cards de Resumo */}
@@ -589,13 +545,17 @@ export default function Pagamentos() {
                 />
               </div>
               <div className="flex gap-2 flex-wrap">
-                {podeRegistrar && tipoExibicao === "Mensalidades" && (
+                {podeRegistrar && (
                   <button
                     type="button"
-                    onClick={() => setModalAtualizar({})}
+                    onClick={() =>
+                      setModalAtualizar(
+                        tipoExibicao === "Instrutor" ? { instrutorGeral: true } : {},
+                      )
+                    }
                     className="px-4 py-3 rounded-xl text-sm font-semibold transition-colors cursor-pointer border-none bg-blue-600 text-white hover:bg-blue-700"
                   >
-                    Atualizar Mensalidade
+                    {tipoExibicao === "Instrutor" ? "Atualizar Instrutor" : "Atualizar Mensalidade"}
                   </button>
                 )}
                 {["Todos", "Pago", "Pendente", "Atrasado"].map((label) => (
@@ -620,7 +580,7 @@ export default function Pagamentos() {
 
           {/* Grade Planilha */}
           <section className="bg-white rounded-2xl shadow-[0_4px_12px_rgba(0,0,0,0.08)] overflow-hidden">
-            <div className="bg-[#eef1f8] px-6 py-4 border-b border-blue-100 flex items-center justify-between">
+            <div className="bg-[#eef1f8] px-6 py-4 border-b border-blue-100 flex items-center justify-between flex-wrap gap-3">
               <div className="flex items-center gap-3">
                 <span className="font-bold text-[#1a3560]">
                   {tipoExibicao} — {anoFoco}
@@ -631,10 +591,60 @@ export default function Pagamentos() {
                 </span>
               </div>
 
-              <span className="text-sm text-gray-400">
-                {filtrados.length}{" "}
-                {filtrados.length === 1 ? "resultado" : "resultados"}
-              </span>
+              <div className="flex items-center gap-3 flex-wrap">
+                {/* Switch Tipo de Exibição */}
+                <div className="bg-gray-200 p-1 rounded-2xl flex items-center gap-1 shadow-inner">
+                  <button
+                    onClick={() => {
+                      setTipoExibicao("Mensalidades");
+                      setPagina(1);
+                    }}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border-none ${
+                      tipoExibicao === "Mensalidades"
+                        ? "bg-white text-[#1a3560] shadow-sm"
+                        : "text-gray-600 hover:text-gray-800"
+                    }`}
+                  >
+                    Mensalidades
+                  </button>
+                  <button
+                    onClick={() => {
+                      setTipoExibicao("Instrutor");
+                      setPagina(1);
+                    }}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border-none ${
+                      tipoExibicao === "Instrutor"
+                        ? "bg-white text-[#1a3560] shadow-sm"
+                        : "text-gray-600 hover:text-gray-800"
+                    }`}
+                  >
+                    Instrutor
+                  </button>
+                </div>
+
+                {/* Navegação de Ano */}
+                <div className="flex items-center gap-1 bg-white rounded-2xl px-3 py-2 shadow-sm">
+                  <button
+                    onClick={() => setAnoFoco((a) => a - 1)}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-[#1a3560] hover:bg-gray-100 cursor-pointer bg-transparent border-none transition-colors"
+                  >
+                    <ChevronLeft size={16} />
+                  </button>
+                  <span className="text-[#1a3560] font-bold text-sm min-w-[64px] text-center px-1">
+                    {anoFoco}
+                  </span>
+                  <button
+                    onClick={() => setAnoFoco((a) => a + 1)}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:text-[#1a3560] hover:bg-gray-100 cursor-pointer bg-transparent border-none transition-colors"
+                  >
+                    <ChevronRight size={16} />
+                  </button>
+                </div>
+                            <span className="text-sm text-gray-400">
+                  {filtrados.length}{" "}
+                  {filtrados.length === 1 ? "resultado" : "resultados"}
+                </span>
+              </div>
             </div>
 
             {filtrados.length === 0 ? (
@@ -780,6 +790,8 @@ export default function Pagamentos() {
           mensalidades={mensalidades}
           socioAlvo={modalAtualizar.socio}
           depsAlvo={modalAtualizar.deps}
+          instrutorGeral={!!modalAtualizar.instrutorGeral}
+          dependentesPorSocio={dependentesPorSocio}
           processando={atualizando}
           onFechar={() => setModalAtualizar(null)}
           onConfirmar={handleAtualizarMensalidades}

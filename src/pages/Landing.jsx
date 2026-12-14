@@ -47,7 +47,7 @@ const RECURSOS = [
     texto: 'Pagamentos registrados num lugar só, com quem está em dia e quem está devendo.', mini: MiniMensalidades },
   { id: 'contrato', tom: 'ouro', titulo: 'Contrato pronto em PDF',
     texto: 'Os dados do sócio já entram no contrato de sociedade. É só imprimir e assinar.', mini: MiniContrato },
-  { id: 'cartao', tom: 'noite', titulo: 'Cartão tradicionalista',
+  { id: 'cartao', tom: 'noite', titulo: 'Comprovante de Vínculo',
     texto: 'Controle do cartão de cada sócio e dependente.', mini: MiniCartao },
   { id: 'rel', tom: 'vermelho', titulo: 'Relatórios para a prestação de contas',
     texto: 'Sócios, pagamentos e inadimplentes em PDF, prontos para a reunião.', mini: MiniRelatorio },
@@ -78,7 +78,7 @@ const PERFIS = [
     ganhos: [
       { icone: Users, texto: 'Cadastro do sócio com a família junto: cônjuge, filhos e invernada de cada um.' },
       { icone: FileSignature, texto: 'Contrato de sociedade gerado em PDF com os dados preenchidos, pronto para assinar.' },
-      { icone: IdCard, texto: 'Controle do cartão tradicionalista de cada sócio.' },
+      { icone: IdCard, texto: 'Controle do comprovante de vínculo de cada sócio.' },
     ],
   },
   {
